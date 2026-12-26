@@ -124,8 +124,8 @@ def local_candidate(game, root, output):
     if game == "phigros":
         from .publication import read_release
         storage = Storage(game)
-        baseline = read_release(storage, game)
-        reuse_media(assets, storage, baseline["manifest"])
+        baseline = read_release(storage, game, required=False)
+        reuse_media(assets, storage, baseline["manifest"] if baseline else {"assets": []})
     return normalize(game, manifest, assets, output, catalog)
 
 
