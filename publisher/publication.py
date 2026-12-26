@@ -50,7 +50,7 @@ def read_release(storage, game, required=True):
 
 def prepare(game, candidate, output, *, migration=False):
     storage = Storage(game)
-    baseline = read_release(storage, game, required=not migration)
+    baseline = read_release(storage, game, required=False)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     plan = {"id": uuid.uuid4().hex, "game": game, "bucket": storage.bucket, "preparedAt": now(),
