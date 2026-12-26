@@ -5,28 +5,18 @@ on:
       game:
         type: string
         required: true
-      environment:
-        type: string
-        required: true
       shard:
         type: number
         required: true
       attempt:
         type: string
         required: true
-    outputs:
-      cloud_fallback:
-        description: A storage upload needs the domestic runner
-        value: ${{ jobs.upload.outputs.cloud_fallback }}
 permissions:
   contents: read
 jobs:
   upload:
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
     timeout-minutes: 90
-    outputs:
-      cloud_fallback: ${{ steps.upload.outputs.cloud_fallback }}
     env:
       PYTHONUNBUFFERED: '1'
     steps:
@@ -45,25 +35,15 @@ jobs:
         with:
           name: ${{ inputs.game }}-shard-${{ inputs.shard }}-${{ inputs.attempt }}
           path: work/payload
-      - run: |
-          set +e
-          timeout --signal=TERM --kill-after=30s 75m python -m publisher shard --plan work/publication/plan.json --shard "$SHARD" --payload work/payload --receipt "work/receipts/receipt-$SHARD.json"
-          result=$?
-          if [ "$result" = 124 ]; then printf 'cloud_fallback=true\n' >> "$GITHUB_OUTPUT"; fi
-          exit "$result"
+      - run: python -m publisher shard --plan work/publication/plan.json --shard "$SHARD" --payload work/payload --receipt "work/receipts/receipt-$SHARD.json"
         id: upload
-        continue-on-error: true
         env:
           SHARD: ${{ inputs.shard }}
           S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
           S3_BUCKET_NAME: ${{ vars.S3_BUCKET_NAME }}
           S3_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
           S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
-      - name: Fail invalid resource uploads
-        if: steps.upload.outcome == 'failure' && steps.upload.outputs.cloud_fallback != 'true'
-        run: exit 1
       - uses: actions/upload-artifact@v7
-        if: steps.upload.outcome == 'success'
         with:
           name: ${{ inputs.game }}-receipt-${{ inputs.shard }}-${{ inputs.attempt }}
           overwrite: true

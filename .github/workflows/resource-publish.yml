@@ -5,9 +5,6 @@ on:
       game:
         type: string
         required: true
-      environment:
-        type: string
-        required: true
       execute:
         type: boolean
         required: true
@@ -22,13 +19,11 @@ env:
 jobs:
   prepare:
     runs-on: ${{ inputs.game == 'kyou' && 'ubuntu-24.04' || 'ubuntu-latest' }}
-    environment: ${{ inputs.environment }}
     timeout-minutes: 150
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       shards: ${{ steps.plan.outputs.shards }}
       attempt: ${{ steps.plan.outputs.attempt }}
-      cloud_fallback: ${{ steps.publish.outputs.cloud_fallback }}
     env:
       GAME: ${{ inputs.game }}
       S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
@@ -162,18 +157,9 @@ jobs:
       - name: Publish Kyou
         id: publish
         if: inputs.execute && inputs.game == 'kyou'
-        continue-on-error: true
-        run: |
-          set +e
-          timeout --signal=TERM --kill-after=30s 60m python -m publisher publish-plan --plan work/publication/plan.json --payload work/publication
-          result=$?
-          if [ "$result" = 124 ]; then printf 'cloud_fallback=true\n' >> "$GITHUB_OUTPUT"; fi
-          exit "$result"
-      - name: Fail invalid Kyou publications
-        if: steps.publish.outcome == 'failure' && steps.publish.outputs.cloud_fallback != 'true'
-        run: exit 1
+        run: python -m publisher publish-plan --plan work/publication/plan.json --payload work/publication
       - name: Clean up retired Kyou objects
-        if: steps.publish.outcome == 'success'
+        if: inputs.execute && inputs.game == 'kyou'
         run: python -m publisher gc kyou --execute
       - uses: actions/upload-artifact@v7
         if: always()
@@ -197,18 +183,14 @@ jobs:
     uses: ./.github/workflows/upload-shard.yml
     with:
       game: ${{ inputs.game }}
-      environment: ${{ inputs.environment }}
       shard: ${{ matrix.shard }}
       attempt: ${{ needs.prepare.outputs.attempt }}
     secrets: inherit
   finalize:
     needs: [prepare, upload]
-    if: ${{ !cancelled() && inputs.execute && inputs.game != 'kyou' && needs.prepare.result == 'success' && needs.upload.outputs.cloud_fallback != 'true' && (needs.upload.result == 'success' || needs.upload.result == 'skipped') }}
+    if: ${{ !cancelled() && inputs.execute && inputs.game != 'kyou' && needs.prepare.result == 'success' && (needs.upload.result == 'success' || needs.upload.result == 'skipped') }}
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
     timeout-minutes: 30
-    outputs:
-      cloud_fallback: ${{ steps.publish.outputs.cloud_fallback }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -229,24 +211,14 @@ jobs:
           merge-multiple: true
       - name: Verify complete publication and switch pointer
         id: publish
-        continue-on-error: true
-        run: |
-          set +e
-          timeout --signal=TERM --kill-after=30s 20m python -m publisher finalize --plan work/publication/plan.json --receipts work/receipts
-          result=$?
-          if [ "$result" = 124 ]; then printf 'cloud_fallback=true\n' >> "$GITHUB_OUTPUT"; fi
-          exit "$result"
+        run: python -m publisher finalize --plan work/publication/plan.json --receipts work/receipts
         env:
           GAME: ${{ inputs.game }}
           S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
           S3_BUCKET_NAME: ${{ vars.S3_BUCKET_NAME }}
           S3_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
           S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
-      - name: Fail invalid resource publications
-        if: steps.publish.outcome == 'failure' && steps.publish.outputs.cloud_fallback != 'true'
-        run: exit 1
       - name: Clean up retired resources
-        if: steps.publish.outcome == 'success'
         env:
           GAME: ${{ inputs.game }}
           S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
@@ -254,25 +226,3 @@ jobs:
           S3_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
           S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
         run: python -m publisher gc "$GAME" --execute
-  cloud-fallback:
-    needs: [prepare, upload, finalize]
-    if: ${{ !cancelled() && inputs.execute && needs.prepare.result == 'success' && (needs.prepare.outputs.cloud_fallback == 'true' || (needs.upload.result == 'success' && needs.upload.outputs.cloud_fallback == 'true') || needs.finalize.outputs.cloud_fallback == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 125
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-      - run: python -m pip install 'boto3>=1.40,<2' 'requests>=2.32,<3'
-      - name: Retry the same publication through Yunxiao
-        env:
-          GAME: ${{ inputs.game }}
-          PUBLICATION_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
-          YUNXIAO_ENDPOINT: ${{ vars.YUNXIAO_ENDPOINT }}
-          YUNXIAO_PHIGROS_PIPELINE_ID: ${{ vars.YUNXIAO_PHIGROS_PIPELINE_ID }}
-          YUNXIAO_RIZLINE_PIPELINE_ID: ${{ vars.YUNXIAO_RIZLINE_PIPELINE_ID }}
-          YUNXIAO_TOKEN: ${{ secrets.YUNXIAO_TOKEN }}
-        run: python -m publisher.yunxiao dispatch "$GAME" --attempt "$PUBLICATION_ATTEMPT" --timeout-minutes 120

@@ -23,7 +23,6 @@ jobs:
     uses: ./.github/workflows/resource-publish.yml
     with:
       game: rizline
-      environment: S3_BUCKET_RIZLINE
       execute: ${{ github.event_name == 'schedule' || inputs.execute }}
       migrate: ${{ inputs.migrate || false }}
     secrets: inherit

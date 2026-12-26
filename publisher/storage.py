@@ -21,7 +21,7 @@ CATEGORIES = {
     "rizline": {"covers", "audio", "charts", "metadata"},
     "kyou": {"data"},
 }
-BUCKETS = {"phigros": "rranker-phigros-data", "kyou": "rranker-phigros-data", "rizline": "rranker-rizline-data", "apk": "rranker", "dxtag": "rranker-maimai-data"}
+BUCKETS = {"phigros": "rranker-data", "kyou": "rranker-data", "rizline": "rranker-data", "apk": "rranker-data", "dxtag": "rranker-data"}
 
 
 def encode(value):
@@ -103,9 +103,11 @@ def _upload_progress(protocol, key, size):
 
 class Storage:
     def __init__(self, game):
-        self.bucket = os.environ["S3_BUCKET_NAME"]
-        if self.bucket != BUCKETS[game]:
-            raise ValueError(f"Wrong bucket for {game}")
+        if game not in BUCKETS:
+            raise ValueError(f"Unsupported game: {game}")
+        self.bucket = os.environ["S3_BUCKET_NAME"].strip()
+        if not self.bucket:
+            raise ValueError(f"Missing bucket for {game}")
         endpoint = os.environ["S3_ENDPOINT"]
         if urlsplit(endpoint).scheme != "https":
             raise ValueError("S3 endpoint must use HTTPS")
@@ -113,8 +115,8 @@ class Storage:
             "s3", endpoint_url=endpoint,
             aws_access_key_id=os.environ["S3_ACCESS_KEY_ID"],
             aws_secret_access_key=os.environ["S3_SECRET_ACCESS_KEY"],
-            region_name=os.environ.get("S3_REGION", "us-east-1"),
-            config=Config(signature_version="s3v4", s3={"addressing_style": "virtual" if game == "kyou" else "path"},
+            region_name=os.environ.get("S3_REGION", "auto"),
+            config=Config(signature_version="s3v4", s3={"addressing_style": os.environ.get("S3_ADDRESSING_STYLE", "path")},
                           retries={"max_attempts": 4, "mode": "standard"}, max_pool_connections=16,
                           request_checksum_calculation="when_required", response_checksum_validation="when_required"),
         )
